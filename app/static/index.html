@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>造纸工厂多智能体 · 碳核算 Agent</title>
+<title>造纸工业隐含碳核算助手</title>
 <style>
   :root {
     --bg: #f5f7fa; --panel: #ffffff; --ink: #1f2329; --muted: #6b7280;
@@ -268,8 +268,8 @@
 </style>
 </head>
 <body>
-<header>🪨 造纸工厂多智能体 · 碳核算 Agent
-  <span class="sub">v1.9.0 · 碳核算(核心) · 废纸回收Agent · 智能工厂 · 产业大脑 · 区域/历年/分类统计</span>
+<header>🪨 造纸工业隐含碳核算助手
+  <span class="sub">v2.0.0 · 隐含碳(核心) · 国标碳核算 · 废纸回收Agent · 智能工厂 · 产业大脑</span>
 </header>
 <div class="layout">
   <div class="chat">
@@ -286,7 +286,8 @@
 
   <aside class="side">
     <div class="tabs">
-      <div class="tab active" data-pane="carbon" onclick="switchTab('carbon')">碳核算Agent</div>
+      <div class="tab active" data-pane="embodied" onclick="switchTab('embodied')">隐含碳核算</div>
+      <div class="tab" data-pane="carbon" onclick="switchTab('carbon')">国标碳核算</div>
       <div class="tab" data-pane="region" onclick="switchTab('region')">区域统计</div>
       <div class="tab" data-pane="history" onclick="switchTab('history')">历年数据</div>
       <div class="tab" data-pane="category" onclick="switchTab('category')">分类结构</div>
@@ -298,8 +299,31 @@
       <div class="tab" data-pane="settings" onclick="switchTab('settings')">设置</div>
     </div>
 
-    <!-- 碳核算 Agent（核心） -->
-    <section class="pane active" id="pane-carbon">
+    <!-- 隐含碳核算（核心，从摇篮到大门） -->
+    <section class="pane active" id="pane-embodied">
+      <div class="notice">
+        <b>隐含碳核算助手（核心）</b> · 按 T/GDLC 007—2024「从摇篮到大门」产品碳足迹方法：
+        CFP = 原材料生产 + 原材料运输 + 产品生产。废纸回收量是原料替代输入；
+        排放因子默认<b>待配置、不臆造</b>，可显式启用标注来源的演示值跑通计算链。
+      </div>
+      <div class="mill-ctrl">
+        <button id="embodiedCalcBtn" onclick="embodiedCalc(false)">按默认因子核算</button>
+        <button class="ghost" id="embodiedDemoBtn" onclick="embodiedCalc(true)">启用演示因子核算</button>
+      </div>
+      <div class="carbon-hero" id="embodiedHero"></div>
+      <div class="carbon-warn" id="embodiedWarn"></div>
+      <div class="sect-title"><span>计算明细（公式与出处可查）</span></div>
+      <div class="scroll" style="max-height:260px" id="embodiedItems"></div>
+      <div class="sect-title"><span>废纸替代原生浆（范围三单列，不计入国标总量）</span></div>
+      <div class="carbon-credit" id="embodiedCompare"></div>
+      <div class="notice" style="margin-top:12px">
+        方法说明：企业级国标范围1+2核算见「国标碳核算」；行业/供应链层面的隐含碳走投入产出法（EEIOA，见「投入产出」），
+        无真实投入产出表与排放系数时不推算。详见 <b>docs/INDUSTRY_LLM_AND_EMBODIED_CARBON.md</b>。
+      </div>
+    </section>
+
+    <!-- 国标碳核算（范围1+2，基础层） -->
+    <section class="pane" id="pane-carbon">
       <div class="notice">
         工厂碳核算 Agent · 按国标《温室气体排放核算与报告要求 造纸和纸制品生产企业》方法。
         排放因子取国标附录B缺省值（逐项可查出处）；活动数据为<b>示例工厂仿真输入，非真实工厂</b>。
@@ -735,6 +759,7 @@
     document.querySelectorAll(".pane").forEach(p => {
       p.classList.toggle("active", p.id === "pane-" + name);
     });
+    if (name === "embodied") embodiedRefresh();
     if (name === "carbon") loadCarbon();
     if (name === "enterprise") loadEnterprises();
     if (name === "io") loadIO(state.year);
@@ -1738,11 +1763,12 @@
     }
   };
 
-  addMsg("你好，我是造纸工厂智能体助手 🪨\n" +
-         "核心能力：碳核算 Agent（国标方法，五大排放源）。废纸回收助手已作为工厂内的子 Agent 接入，为碳核算提供原料回收数据。\n" +
-         "可以问我：废纸能不能回收、值多少钱、回收量、消耗金额；也可在右侧「碳核算Agent」里核算工厂排放。\n" +
+  addMsg("你好，我是造纸工业隐含碳核算助手 🪨\n" +
+         "核心能力：隐含碳核算（T/GDLC 007—2024「从摇篮到大门」产品碳足迹），国标范围1+2核算为基础层；" +
+         "废纸回收助手作为工厂内子 Agent 接入，回收量作为原料替代输入。\n" +
+         "可以问我：废纸能不能回收、值多少钱、回收量、消耗金额；也可在右侧「隐含碳核算」里核算产品碳足迹。\n" +
          "语音输入若不可用，页面输入框下方会直接告诉你原因。", "bot");
-  loadCarbon();
+  embodiedRefresh();
   loadInfo();
 
   /* ---------------- 智能工厂（多智能体仿真） ---------------- */
@@ -2039,6 +2065,62 @@
     fuel:"化石燃料燃烧", process:"过程排放(石灰石)",
     wastewater:"废水厌氧甲烷", electricity:"净购入电力", heat:"净购入热力"
   };
+  /* ---------------- 隐含碳核算（核心，从摇篮到大门） ---------------- */
+  async function embodiedRefresh() {
+    try {
+      const data = await (await fetch("/api/embodied/state")).json();
+      renderEmbodied({result: data.result, comparison: null});
+    } catch (e) {}
+  }
+
+  async function embodiedCalc(useDemo) {
+    try {
+      const data = await (await fetch("/api/embodied/calculate", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({use_demo_factors: !!useDemo, ton_paper: 1.0})
+      })).json();
+      renderEmbodied(data);
+    } catch (e) {}
+  }
+
+  function renderEmbodied(data) {
+    const r = data.result;
+    const hero = document.getElementById("embodiedHero");
+    if (r.total_tco2e === null) {
+      hero.innerHTML = '<div class="ch-title">' + esc(r.product_name) + ' · 隐含碳（从摇篮到大门）</div>' +
+        '<div class="ch-total" style="color:var(--muted)">待配置排放因子</div>' +
+        '<div class="ch-meta">原材料/运输因子默认留空，不臆造；点「启用演示因子核算」可跑通计算链。</div>';
+    } else {
+      hero.innerHTML = '<div class="ch-title">' + esc(r.product_name) + ' · 隐含碳（从摇篮到大门）</div>' +
+        '<div class="ch-total">' + fmtNum(r.total_tco2e) + '<span class="u"> tCO₂e</span></div>' +
+        '<div class="ch-meta">单位产品碳足迹：<b>' + r.unit_footprint_kg_per_ton + '</b> ' +
+        esc(r.unit_footprint_unit || 'kgCO2e/t 产品') + '</div>';
+    }
+    const warn = document.getElementById("embodiedWarn");
+    warn.innerHTML = r.incomplete
+      ? '⚠ 核算不完整：排放因子未配置。按 T/GDLC 007—2024 应优先用 LCA 或官方次级数据，不做无数据推算。'
+      : '✓ 核算链完整（原材料生产 + 原材料运输 + 产品生产）。当前为示例输入与演示因子，正式核算请替换为实测/数据库因子。';
+    const items = document.getElementById("embodiedItems");
+    items.innerHTML = (r.items || []).map(it =>
+      '<div class="carbon-item"><div class="ci-h"><b>' + esc(it.name) + '</b>' +
+      '<b>' + (it.emission === null ? '待配置' : fmtNum(it.emission) + ' tCO₂e') + '</b></div>' +
+      '<div class="ci-formula">' + esc(it.formula) + ' · 活动 ' + it.activity + ' ' + esc(it.activity_unit) +
+      ' · 因子 ' + (it.ef === null ? '待配置' : it.ef) + ' ' + esc(it.ef_unit) + '</div>' +
+      '<div class="ci-src">出处：' + esc(it.source) + '</div></div>').join("");
+    const cmp = document.getElementById("embodiedCompare");
+    const c = data.comparison;
+    if (!c) {
+      cmp.innerHTML = '<div class="ci-formula">点上方按钮核算后，显示废纸替代原生浆的隐含碳对比（范围三单列）。</div>';
+    } else if (!c.ok) {
+      cmp.innerHTML = '<div class="ci-formula">' + esc(c.status) + '</div>';
+    } else {
+      cmp.innerHTML = '<div class="carbon-item"><div class="ci-h"><b>废纸替代原生浆（每 ' + c.ton_paper + ' 吨纸）</b>' +
+        '<b>减排 ' + fmtNum(c.avoided_tco2e) + ' tCO₂e</b></div>' +
+        '<div class="ci-formula">' + esc(c.boundary) + ' · 系数 ' + c.coef + ' ' + esc(c.coef_unit) + '</div>' +
+        '<div class="ci-src">' + esc(c.source) + '</div></div>';
+    }
+  }
+
   let carbonFactorsCache = null;
 
   async function loadCarbon() {
