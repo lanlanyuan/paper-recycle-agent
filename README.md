@@ -1,32 +1,33 @@
-# 造纸工厂多智能体 · 碳核算 Agent
+# 造纸工业隐含碳核算助手
 
 ![CI](https://github.com/lanlanyuan/paper-recycle-agent/actions/workflows/ci.yml/badge.svg)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Python](https://img.shields.io/badge/python-%3E%3D3.7-3776ab)
-![Tests](https://img.shields.io/badge/tests-235%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/tests-244%20passed-brightgreen)
 ![Deps](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
 
-一个**造纸工厂多智能体系统**，核心是**碳核算 Agent**：按国标《温室气体排放核算与报告要求 造纸和纸制品生产企业》的方法核算工厂温室气体排放，排放因子取自附录B（逐条带出处），活动数据为示例工厂仿真输入。
+一个**造纸工厂多智能体系统**，核心是**隐含碳核算**：按 T/GDLC 007—2024「从摇篮到大门」方法核算产品碳足迹（原材料生产 + 原材料运输 + 产品生产），国标范围1+2企业级核算（排放因子取国标附录B缺省值、逐条带出处）为基础层。排放因子默认待配置、不臆造，活动数据为示例工厂仿真输入。
 
 ```
-                    ┌─────────────────────────────┐
-                    │   碳核算 Agent（核心）       │  按国标核算五类排放源
-                    └──────────────┬──────────────┘
-                                   │ 回收量 → 范围三减排
-   ┌─────────────────┐   ┌────────┴────────┐   ┌─────────────────┐
-   │ 智能工厂 (mill/) │   │ 废纸回收子 Agent │   │ 产业大脑 (brain/)│
-   │ 制浆/抄纸/干燥/质检│   │ 分类/估价/统计   │   │ 五链贯通 simulated│
-   │ 车间层           │   │ 全功能保留       │   │ 经营管理层       │
-   └─────────────────┘   └─────────────────┘   └─────────────────┘
+                    ┌───────────────────────────────────┐
+                    │  隐含碳核算助手（核心）            │  从摇篮到大门产品碳足迹
+                    │  embodied.py / accounting.py      │  国标范围1+2 为基础层
+                    └─────────────────┬─────────────────┘
+                         回收量 │          │ 活动数据 · EEIOA
+   ┌─────────────────┐  ┌───────┴────────┐  ┌─────────────────┐
+   │ 废纸回收子 Agent │  │ 投入产出 EEIOA │  │ 智能工厂/产业大脑│
+   │ 分类/估价/统计   │  │ 方法骨架       │  │ 工况/能耗/联动   │
+   │ 独立入口保留     │  │ 无数据不推算   │  │ 车间/经营管理层  │
+   └─────────────────┘  └────────────────┘  └─────────────────┘
 ```
 
-三个子 Agent 各司其职，互不干扰；投入产出表的方法论抽出来作为供应链碳足迹（EEIOA）参考。
+原「废纸回收助手」升级为工厂内的**废纸回收子 Agent**（全功能保留、独立入口），回收量作为原料替代输入喂给隐含碳核算；投入产出表从方法参考扶正为 EEIOA 隐含碳方法骨架。国内外大模型趋势与垂域搭建路径见 [INDUSTRY_LLM_AND_EMBODIED_CARBON.md](docs/INDUSTRY_LLM_AND_EMBODIED_CARBON.md)。
 
 ## 快速开始
 
 ```bash
 # 双击启动（推荐）：启动本地版.bat → 浏览器打开 http://localhost:8000
-# 碳核算 Agent 是默认首页：改活动数据即时重算、填电力因子、情景模拟
+# 隐含碳核算是默认首页：按「从摇篮到大门」核算，因子默认待配置，可启用演示因子跑通计算链
 
 # 或命令行（Python 3.7+，零依赖）
 PYTHONPATH=src python -m paper_recycle_agent.cli info
@@ -103,7 +104,8 @@ curl http://localhost:8000/api/mill/state
 
 | 模块 | 作用 | 文档 |
 | --- | --- | --- |
-| **碳核算 Agent**（核心） | 国标五类排放源核算、排放因子带出处、情景模拟、范围三减排演示 | [CARBON_AGENT.md](docs/CARBON_AGENT.md) |
+| **隐含碳核算**（核心） | T/GDLC 007—2024「从摇篮到大门」产品碳足迹、废纸替代对比、因子待配置不臆造 | [INDUSTRY_LLM_AND_EMBODIED_CARBON.md](docs/INDUSTRY_LLM_AND_EMBODIED_CARBON.md) |
+| 国标碳核算（基础层） | 国标五类排放源核算、附录B 因子带出处、情景模拟、范围三减排演示 | [CARBON_AGENT.md](docs/CARBON_AGENT.md) |
 | 智能工厂 | 四道工序多智能体 + 总调度 + AGV/机器狗/PLC 仿真；不连真实产线 | [MILL_AGENTS.md](docs/MILL_AGENTS.md) |
 | 废纸回收子 Agent | 分类、估价、区域/历年/分类统计、企业分布、Excel 导出、地图、模型配置 | [RECYCLE_AGENT.md](docs/RECYCLE_AGENT.md) · [USAGE.md](docs/USAGE.md) |
 | 产业大脑 | 采购/生产/销售/物流/财务五链贯通仿真，12 条跨域联动 | [INDUSTRY_BRAIN.md](docs/INDUSTRY_BRAIN.md) |
@@ -112,7 +114,7 @@ curl http://localhost:8000/api/mill/state
 
 ```
 src/paper_recycle_agent/     核心包（纯标准库，Python 3.7+）
-├── carbon/                  【核心】碳核算：factors/model/accounting/recycle_agent
+├── carbon/                  【核心】隐含碳：embodied(产品碳足迹)/factors/model/accounting/recycle_agent
 ├── mill/                    造纸工艺四工序多智能体（车间层）
 ├── brain/                   产业大脑五链贯通（经营管理层）
 ├── knowledge/data/stats/    废纸知识库、年鉴数据、历年序列
@@ -122,17 +124,17 @@ src/paper_recycle_agent/     核心包（纯标准库，Python 3.7+）
 ├── exporter.py              多表 Excel 导出（openpyxl 按需导入）
 └── agent.py/cli.py          对话引擎、命令行
 app/server.py                FastAPI 服务（界面 + 全部接口）
-app/static/index.html        界面（十个标签页，碳核算为首页）
-tests/                       pytest 单元测试（235 项）
+app/static/index.html        界面（十一个标签页，隐含碳核算为首页）
+tests/                       pytest 单元测试（244 项）
 tools/                       兼容校验 / 历史自洽 / LOC 统计 / 代码清单 / 构建
 ```
 
 ## 验证
 
 ```bash
-PYTHONPATH=src python -m pytest -q   # 235 passed
+PYTHONPATH=src python -m pytest -q   # 244 passed
 python tools/check_compat.py          # Python 3.7 兼容
-python tools/count_loc.py --check     # 有效代码 8672 行（core 3478 / Web 2497 / 测试 1462 / 工具 1235）
+python tools/count_loc.py --check     # 有效代码见 docs/EFFECTIVE_LOC.md
 python tools/check_history.py         # 连续开发历史自洽（6 项）
 ```
 
@@ -140,7 +142,8 @@ python tools/check_history.py         # 连续开发历史自洽（6 项）
 
 ## 文档
 
-- [碳核算 Agent：国标依据与架构](docs/CARBON_AGENT.md)　←　核心
+- [造纸行业大模型趋势、搭建路径与隐含碳核算定位](docs/INDUSTRY_LLM_AND_EMBODIED_CARBON.md)　←　核心
+- [碳核算 Agent：国标依据与架构](docs/CARBON_AGENT.md)
 - [智能工厂多智能体](docs/MILL_AGENTS.md)
 - [废纸回收子 Agent：使用与口径](docs/RECYCLE_AGENT.md)
 - [产业大脑五链贯通](docs/INDUSTRY_BRAIN.md)

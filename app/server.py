@@ -55,12 +55,13 @@ from paper_recycle_agent import stats as stats_mod
 from paper_recycle_agent.mill.agents import Orchestrator
 from paper_recycle_agent.brain.engine import IndustryBrain
 from paper_recycle_agent.brain.intelligence import BrainOrchestrator
+from paper_recycle_agent.carbon import embodied
 from paper_recycle_agent.carbon import factors as carbon_factors
 from paper_recycle_agent.carbon import recycle_agent
 from paper_recycle_agent.carbon.accounting import CarbonAccounting
 from paper_recycle_agent.carbon.model import ActivityData, FuelUse
 
-app = FastAPI(title="造纸工厂多智能体 · 碳核算 Agent")
+app = FastAPI(title="造纸工业隐含碳核算助手")
 
 # 智能工厂仿真：全局单例 + 锁，保证并发请求不会把状态改乱。
 # 这是仿真对象，不连接任何真实设备。
@@ -645,6 +646,35 @@ def carbon_bridge_recycle(year: int = 2024, code: Optional[str] = None) -> dict:
             )
         result = CarbonAccounting(_CARBON_ACTIVITY).calculate()
         return {"ok": True, "recovery": rec, "bridge": bridged, "result": result}
+
+
+# ---------------- 隐含碳核算（产品碳足迹，从摇篮到大门） ----------------
+
+class EmbodiedReq(BaseModel):
+    use_demo_factors: bool = False
+    production_emission: Optional[float] = None
+    ton_paper: float = 1.0
+
+
+@app.get("/api/embodied/state")
+def embodied_state() -> dict:
+    """默认隐含碳核算输入与结果（因子待配置，不臆造）。"""
+    data = embodied.demo_input()
+    return {"input": data.public(), "result": embodied.EmbodiedAccounting(data).calculate()}
+
+
+@app.post("/api/embodied/calculate")
+def embodied_calculate(req: EmbodiedReq) -> dict:
+    """计算从摇篮到大门产品碳足迹；显式启用演示因子才填入演示值。"""
+    data = embodied.demo_input(use_demo_factors=req.use_demo_factors)
+    if req.production_emission is not None:
+        data.production_emission = req.production_emission
+        data.production_source = "用户传入（示例厂范围1+2排放）"
+    result = embodied.EmbodiedAccounting(data).calculate()
+    comparison = embodied.feedstock_comparison(
+        ton_paper=max(0.0, req.ton_paper), use_demo_factors=req.use_demo_factors
+    )
+    return {"input": data.public(), "result": result, "comparison": comparison}
 
 
 @app.get("/export.xlsx")

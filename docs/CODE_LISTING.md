@@ -1,9 +1,9 @@
 # 代码清单
 
-> 版本：v1.9.2　生成日期：2026-11-23　由 `tools/gen_code_listing.py` 自动生成，请勿手工编辑。
+> 版本：v2.0.0　生成日期：2026-12-23　由 `tools/gen_code_listing.py` 自动生成，请勿手工编辑。
 
 本文档把仓库全部源码按模块顺序嵌入，便于在不打开仓库的情况下通读实现。
-- 生成时提交：`c8b5e8e`
+- 生成时提交：`840c7fc`
 
 ## 目录
 - 一、核心包（src/paper_recycle_agent）
@@ -16,13 +16,14 @@
 
 ## 一、核心包（src/paper_recycle_agent）
 
-### `src/paper_recycle_agent/__init__.py`（42 行）
+### `src/paper_recycle_agent/__init__.py`（43 行）
 
 ```python
-"""造纸工厂多智能体系统 · 碳核算 Agent。
+"""造纸工业隐含碳核算助手（造纸工厂多智能体系统）。
 
-核心是碳核算 Agent（carbon/）：按国标方法核算工厂温室气体排放。
-废纸回收助手作为工厂内的废纸回收子 Agent 保留全功能；
+核心是隐含碳核算（carbon/embodied.py）：按 T/GDLC 007—2024「从摇篮到大门」
+核算产品碳足迹，国标范围1+2核算（carbon/accounting.py）为基础层。
+废纸回收助手作为工厂内的废纸回收子 Agent 保留全功能，回收量作为原料替代输入；
 智能工厂（mill/）与产业大脑（brain/）分别是车间层与经营管理层。
 
 最低支持 Python 3.7（核心逻辑纯标准库，无需任何第三方依赖）。
@@ -42,7 +43,7 @@ from . import (agent, brain, carbon, classifier, data, enterprises,  # noqa: E40
                exporter, io_table, knowledge, llm, mill, pricing, regions, stats)
 from .agent import respond  # noqa: E402
 
-__version__ = "1.9.2"
+__version__ = "2.0.0"
 
 __all__ = [
     "agent",
@@ -1071,6 +1072,271 @@ class CarbonAccounting:
                 ) if delta < 0 else "排放上升 %.1f tCO2e" % delta)
             ),
         }
+```
+
+### `src/paper_recycle_agent/carbon/embodied.py`（260 行）
+
+```python
+"""隐含碳（产品碳足迹）核算：从摇篮到大门，T/GDLC 007—2024 口径。
+
+定位
+----
+「造纸工业隐含碳核算助手」的核心模块。国标企业级核算（accounting.py）
+覆盖范围 1+2 的工厂直接排放；本模块在此基础上向**上游与价值链延伸**，
+按 T/GDLC 007—2024《温室气体 产品碳足迹量化方法与要求 造纸及纸制品》
+的「从摇篮到大门」系统边界核算产品隐含碳：
+
+    CFP_从摇篮到大门 = E_原材料生产 + E_原材料运输 + E_产品生产
+
+其中原材料生产阶段明确包含**回收纸原料收集与预处理**（标准式 2、式 5），
+因此废纸回收子 Agent 的回收量天然成为本模块的原料输入。
+
+口径纪律
+--------
+1. 排放因子默认 None（待配置），不内置过期或臆造值；只有显式调用
+   ``demo_input(use_demo_factors=True)`` 才填入标注来源的演示因子。
+2. 任一因子缺失即 incomplete=True，绝不假装算出「完整」碳足迹。
+3. 每项明细带 formula 与 source，可手算复核。
+4. 废纸替代原生浆的减排量**单列**，不并入国标企业级核算总量。
+5. 供应链层面的行业隐含碳另走 EEIOA 方法骨架（见 recycle_agent.py），
+   无真实投入产出表与排放系数时不推算。
+
+Python 3.7 兼容：只用标准库与 dataclasses。
+"""
+
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+
+from .accounting import LineItem
+
+PROVENANCE_DEMO = "示例（仿真输入，非真实工厂）"
+STD_TG_DLC = "T/GDLC 007—2024《温室气体 产品碳足迹量化方法与要求 造纸及纸制品》"
+
+# 演示用排放因子，显式标注为演示值，仅用于打通计算链，不作正式核算依据
+DEMO_MATERIAL_EF = {
+    "recovered_paper": (0.15, "tCO2e/t 回收纸（演示值，收集与预处理量级）"),
+    "virgin_pulp": (0.90, "tCO2e/t 原生木浆（演示值，含上游营造与制浆）"),
+    "chemicals": (1.20, "tCO2e/t 化学品（演示值）"),
+}
+DEMO_TRANSPORT_EF = {
+    "road": (0.00006, "tCO2e/(t·km) 公路运输（演示值）"),
+    "water": (0.000015, "tCO2e/(t·km) 水路运输（演示值）"),
+}
+DEMO_FEEDSTOCK_AVOID = (0.75, "tCO2e/t 废纸替代原生浆（演示系数，正式核算须按浆种实测确定）")
+
+FORMULA_MATERIAL = "E_原材料生产 = Σ(M_i × EF_i)"
+FORMULA_TRANSPORT = "E_原材料运输 = Σ(M × 距离 × EF_l)"
+FORMULA_PRODUCTION = "E_产品生产 = 国标范围1+2排放（由 accounting.py 提供）"
+FORMULA_CFP = "CFP_从摇篮到大门 = E_原材料生产 + E_原材料运输 + E_产品生产"
+
+
+@dataclass
+class MaterialInput:
+    """一种原材料的消耗量与生产阶段排放因子。"""
+
+    key: str
+    name: str
+    mass_ton: float
+    ef: Optional[float] = None  # tCO2e/t，None 表示待配置
+    ef_source: str = "待配置（请用 LCA 或官方次级数据）"
+    provenance: str = PROVENANCE_DEMO
+
+    def public(self) -> Dict[str, object]:
+        return {
+            "key": self.key, "name": self.name, "mass_ton": self.mass_ton,
+            "ef": self.ef, "ef_source": self.ef_source, "provenance": self.provenance,
+        }
+
+
+@dataclass
+class TransportInput:
+    """一批原材料的运输活动。"""
+
+    key: str
+    name: str
+    mass_ton: float
+    distance_km: float
+    ef: Optional[float] = None  # tCO2e/(t·km)
+    ef_source: str = "待配置（请用官方运输排放因子）"
+    provenance: str = PROVENANCE_DEMO
+
+    def public(self) -> Dict[str, object]:
+        return {
+            "key": self.key, "name": self.name, "mass_ton": self.mass_ton,
+            "distance_km": self.distance_km, "ef": self.ef,
+            "ef_source": self.ef_source, "provenance": self.provenance,
+        }
+
+
+@dataclass
+class EmbodiedInput:
+    """一个产品（或批次）的从摇篮到大门隐含碳核算输入。"""
+
+    product_name: str = "示例再生纸（仿真）"
+    materials: List[MaterialInput] = field(default_factory=list)
+    transports: List[TransportInput] = field(default_factory=list)
+    # 产品生产阶段排放 tCO2e（等于国标范围1+2核算结果，由 accounting.py 传入）
+    production_emission: Optional[float] = None
+    production_source: str = "待配置（请先用国标核算得到范围1+2排放）"
+    # 声明单位对应的产量（吨），用于算单位产品碳足迹 kgCO2e/t
+    output_ton: float = 0.0
+    provenance: str = PROVENANCE_DEMO
+
+    def public(self) -> Dict[str, object]:
+        return {
+            "product_name": self.product_name,
+            "materials": [m.public() for m in self.materials],
+            "transports": [t.public() for t in self.transports],
+            "production_emission": self.production_emission,
+            "production_source": self.production_source,
+            "output_ton": self.output_ton,
+            "provenance": self.provenance,
+        }
+
+
+class EmbodiedAccounting:
+    """隐含碳（产品碳足迹）核算器。"""
+
+    def __init__(self, data: Optional[EmbodiedInput] = None) -> None:
+        self.data = data or demo_input()
+
+    def material_items(self) -> List[LineItem]:
+        """原材料生产阶段（T/GDLC 007—2024 式 2、式 5）。"""
+        items: List[LineItem] = []
+        for m in self.data.materials:
+            emission = None if m.ef is None else m.mass_ton * m.ef
+            items.append(LineItem(
+                key="material_" + m.key,
+                name=m.name + "生产",
+                activity=m.mass_ton,
+                activity_unit="t",
+                ef=m.ef,
+                ef_unit="tCO2e/t",
+                emission=emission,
+                formula=FORMULA_MATERIAL,
+                source=m.ef_source,
+                detail="T/GDLC 007—2024 §4.2.2",
+            ))
+        return items
+
+    def transport_items(self) -> List[LineItem]:
+        """原材料运输阶段（T/GDLC 007—2024 式 6）。"""
+        items: List[LineItem] = []
+        for t in self.data.transports:
+            emission = None if t.ef is None else t.mass_ton * t.distance_km * t.ef
+            items.append(LineItem(
+                key="transport_" + t.key,
+                name=t.name + "运输",
+                activity=t.mass_ton * t.distance_km,
+                activity_unit="t·km",
+                ef=t.ef,
+                ef_unit="tCO2e/(t·km)",
+                emission=emission,
+                formula=FORMULA_TRANSPORT,
+                source=t.ef_source,
+                detail="T/GDLC 007—2024 §4.2.3",
+            ))
+        return items
+
+    def production_item(self) -> LineItem:
+        """产品生产阶段（T/GDLC 007—2024 式 7、式 8）。"""
+        return LineItem(
+            key="production",
+            name="产品生产阶段（范围1+2）",
+            activity=1.0,
+            activity_unit="套",
+            ef=self.data.production_emission,
+            ef_unit="tCO2e",
+            emission=self.data.production_emission,
+            formula=FORMULA_PRODUCTION,
+            source=self.data.production_source,
+            detail="T/GDLC 007—2024 §4.2.4，由国标核算提供",
+        )
+
+    def calculate(self) -> Dict[str, object]:
+        """汇总从摇篮到大门碳足迹；任一因子缺失则 incomplete=True。"""
+        items = self.material_items() + self.transport_items() + [self.production_item()]
+        incomplete = any(it.emission is None for it in items)
+        total = None if incomplete else round(
+            sum(float(it.emission) for it in items), 3
+        )
+        unit_footprint = None
+        if total is not None and self.data.output_ton > 0:
+            # tCO2e → kgCO2e，除以产量吨数
+            unit_footprint = round(total * 1000.0 / self.data.output_ton, 3)
+        return {
+            "product_name": self.data.product_name,
+            "boundary": "从摇篮到大门（cradle-to-gate）",
+            "standard": STD_TG_DLC,
+            "formula": FORMULA_CFP,
+            "items": [it.public() for it in items],
+            "total_tco2e": total,
+            "unit_footprint_kg_per_ton": unit_footprint,
+            "unit_footprint_unit": "kgCO2e/t 产品",
+            "incomplete": incomplete,
+            "provenance": self.data.provenance,
+            "note": "任一因子未配置时返回待配置，不做无数据推算" if incomplete else "公式与因子可逐项手算复核",
+        }
+
+
+def feedstock_comparison(ton_paper: float = 1.0,
+                         use_demo_factors: bool = False) -> Dict[str, object]:
+    """废纸浆路线 vs 原生浆路线的隐含碳对比（方法演示，单列不计入国标边界）。
+
+    对比基于「同样产出 ton_paper 吨纸」的上游原料隐含排放差异；
+    默认不启用演示系数，返回「待配置」，避免把演示量级当正式结论。
+    """
+    if not use_demo_factors:
+        return {
+            "ok": False,
+            "status": "待配置（需提供回收纸与原生浆的实测/数据库排放因子）",
+            "ton_paper": ton_paper,
+            "note": "不做无数据推算；演示系数须显式启用并标注来源",
+        }
+    coef, source = DEMO_FEEDSTOCK_AVOID
+    avoided = round(ton_paper * coef, 3)
+    return {
+        "ok": True,
+        "ton_paper": ton_paper,
+        "avoided_tco2e": avoided,
+        "coef": coef,
+        "coef_unit": "tCO2e/t 废纸替代原生浆",
+        "source": source,
+        "boundary": "范围三单列（不并入国标企业级核算边界）",
+        "note": "演示系数，仅用于展示方法，正式核算须按浆种/工艺/数据源确定",
+    }
+
+
+def demo_input(use_demo_factors: bool = False) -> EmbodiedInput:
+    """一套示例产品的隐含碳核算输入。
+
+    默认因子全为 None（incomplete=True，显示「待配置」）；
+    传 use_demo_factors=True 才填入标注来源的演示因子，便于演示完整计算链。
+    量级：年产 28 万吨纸，按 1 万吨批次演示；纤维原料以废纸为主。
+    """
+    def mat(key, name, mass, unit_key):
+        ef, src = DEMO_MATERIAL_EF[unit_key] if use_demo_factors else (None, "待配置")
+        return MaterialInput(key, name, mass, ef, src)
+
+    def trans(key, name, mass, dist, unit_key):
+        ef, src = DEMO_TRANSPORT_EF[unit_key] if use_demo_factors else (None, "待配置")
+        return TransportInput(key, name, mass, dist, ef, src)
+
+    return EmbodiedInput(
+        product_name="示例再生纸（仿真）",
+        materials=[
+            mat("recovered_paper", "回收纸原料", 9200.0, "recovered_paper"),
+            mat("virgin_pulp", "原生木浆", 800.0, "virgin_pulp"),
+            mat("chemicals", "化学品与填料", 600.0, "chemicals"),
+        ],
+        transports=[
+            trans("road", "公路运输", 3000.0, 120.0, "road"),
+            trans("water", "水路运输", 7800.0, 400.0, "water"),
+        ],
+        production_emission=11800.0 if use_demo_factors else None,
+        production_source="演示值（示例厂范围1+2排放，正式核算请用 accounting.py）" if use_demo_factors else "待配置",
+        output_ton=10000.0,
+    )
 ```
 
 ### `src/paper_recycle_agent/carbon/factors.py`（152 行）
@@ -4889,7 +5155,7 @@ SOURCES: List[str] = [
 
 ## 二、Web 应用（app/）
 
-### `app/server.py`（708 行）
+### `app/server.py`（738 行）
 
 ```python
 """FastAPI 服务：废纸回收 Agent 的图形界面与对话接口。
@@ -4949,12 +5215,13 @@ from paper_recycle_agent import stats as stats_mod
 from paper_recycle_agent.mill.agents import Orchestrator
 from paper_recycle_agent.brain.engine import IndustryBrain
 from paper_recycle_agent.brain.intelligence import BrainOrchestrator
+from paper_recycle_agent.carbon import embodied
 from paper_recycle_agent.carbon import factors as carbon_factors
 from paper_recycle_agent.carbon import recycle_agent
 from paper_recycle_agent.carbon.accounting import CarbonAccounting
 from paper_recycle_agent.carbon.model import ActivityData, FuelUse
 
-app = FastAPI(title="造纸工厂多智能体 · 碳核算 Agent")
+app = FastAPI(title="造纸工业隐含碳核算助手")
 
 # 智能工厂仿真：全局单例 + 锁，保证并发请求不会把状态改乱。
 # 这是仿真对象，不连接任何真实设备。
@@ -5541,6 +5808,35 @@ def carbon_bridge_recycle(year: int = 2024, code: Optional[str] = None) -> dict:
         return {"ok": True, "recovery": rec, "bridge": bridged, "result": result}
 
 
+# ---------------- 隐含碳核算（产品碳足迹，从摇篮到大门） ----------------
+
+class EmbodiedReq(BaseModel):
+    use_demo_factors: bool = False
+    production_emission: Optional[float] = None
+    ton_paper: float = 1.0
+
+
+@app.get("/api/embodied/state")
+def embodied_state() -> dict:
+    """默认隐含碳核算输入与结果（因子待配置，不臆造）。"""
+    data = embodied.demo_input()
+    return {"input": data.public(), "result": embodied.EmbodiedAccounting(data).calculate()}
+
+
+@app.post("/api/embodied/calculate")
+def embodied_calculate(req: EmbodiedReq) -> dict:
+    """计算从摇篮到大门产品碳足迹；显式启用演示因子才填入演示值。"""
+    data = embodied.demo_input(use_demo_factors=req.use_demo_factors)
+    if req.production_emission is not None:
+        data.production_emission = req.production_emission
+        data.production_source = "用户传入（示例厂范围1+2排放）"
+    result = embodied.EmbodiedAccounting(data).calculate()
+    comparison = embodied.feedstock_comparison(
+        ton_paper=max(0.0, req.ton_paper), use_demo_factors=req.use_demo_factors
+    )
+    return {"input": data.public(), "result": result, "comparison": comparison}
+
+
 @app.get("/export.xlsx")
 def export(code: str = "CN", year: Optional[int] = None) -> Response:
     node = regions.get_node(code) or regions.get_node("CN")
@@ -5602,7 +5898,7 @@ def spa_fallback(full_path: str) -> Response:
     return _index_html()
 ```
 
-### `app/static/index.html`（2213 行）
+### `app/static/index.html`（2295 行）
 
 ```html
 <!DOCTYPE html>
@@ -5610,7 +5906,7 @@ def spa_fallback(full_path: str) -> Response:
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>造纸工厂多智能体 · 碳核算 Agent</title>
+<title>造纸工业隐含碳核算助手</title>
 <style>
   :root {
     --bg: #f5f7fa; --panel: #ffffff; --ink: #1f2329; --muted: #6b7280;
@@ -5875,8 +6171,8 @@ def spa_fallback(full_path: str) -> Response:
 </style>
 </head>
 <body>
-<header>🪨 造纸工厂多智能体 · 碳核算 Agent
-  <span class="sub">v1.9.0 · 碳核算(核心) · 废纸回收Agent · 智能工厂 · 产业大脑 · 区域/历年/分类统计</span>
+<header>🪨 造纸工业隐含碳核算助手
+  <span class="sub">v2.0.0 · 隐含碳(核心) · 国标碳核算 · 废纸回收Agent · 智能工厂 · 产业大脑</span>
 </header>
 <div class="layout">
   <div class="chat">
@@ -5893,7 +6189,8 @@ def spa_fallback(full_path: str) -> Response:
 
   <aside class="side">
     <div class="tabs">
-      <div class="tab active" data-pane="carbon" onclick="switchTab('carbon')">碳核算Agent</div>
+      <div class="tab active" data-pane="embodied" onclick="switchTab('embodied')">隐含碳核算</div>
+      <div class="tab" data-pane="carbon" onclick="switchTab('carbon')">国标碳核算</div>
       <div class="tab" data-pane="region" onclick="switchTab('region')">区域统计</div>
       <div class="tab" data-pane="history" onclick="switchTab('history')">历年数据</div>
       <div class="tab" data-pane="category" onclick="switchTab('category')">分类结构</div>
@@ -5905,8 +6202,31 @@ def spa_fallback(full_path: str) -> Response:
       <div class="tab" data-pane="settings" onclick="switchTab('settings')">设置</div>
     </div>
 
-    <!-- 碳核算 Agent（核心） -->
-    <section class="pane active" id="pane-carbon">
+    <!-- 隐含碳核算（核心，从摇篮到大门） -->
+    <section class="pane active" id="pane-embodied">
+      <div class="notice">
+        <b>隐含碳核算助手（核心）</b> · 按 T/GDLC 007—2024「从摇篮到大门」产品碳足迹方法：
+        CFP = 原材料生产 + 原材料运输 + 产品生产。废纸回收量是原料替代输入；
+        排放因子默认<b>待配置、不臆造</b>，可显式启用标注来源的演示值跑通计算链。
+      </div>
+      <div class="mill-ctrl">
+        <button id="embodiedCalcBtn" onclick="embodiedCalc(false)">按默认因子核算</button>
+        <button class="ghost" id="embodiedDemoBtn" onclick="embodiedCalc(true)">启用演示因子核算</button>
+      </div>
+      <div class="carbon-hero" id="embodiedHero"></div>
+      <div class="carbon-warn" id="embodiedWarn"></div>
+      <div class="sect-title"><span>计算明细（公式与出处可查）</span></div>
+      <div class="scroll" style="max-height:260px" id="embodiedItems"></div>
+      <div class="sect-title"><span>废纸替代原生浆（范围三单列，不计入国标总量）</span></div>
+      <div class="carbon-credit" id="embodiedCompare"></div>
+      <div class="notice" style="margin-top:12px">
+        方法说明：企业级国标范围1+2核算见「国标碳核算」；行业/供应链层面的隐含碳走投入产出法（EEIOA，见「投入产出」），
+        无真实投入产出表与排放系数时不推算。详见 <b>docs/INDUSTRY_LLM_AND_EMBODIED_CARBON.md</b>。
+      </div>
+    </section>
+
+    <!-- 国标碳核算（范围1+2，基础层） -->
+    <section class="pane" id="pane-carbon">
       <div class="notice">
         工厂碳核算 Agent · 按国标《温室气体排放核算与报告要求 造纸和纸制品生产企业》方法。
         排放因子取国标附录B缺省值（逐项可查出处）；活动数据为<b>示例工厂仿真输入，非真实工厂</b>。
@@ -6342,6 +6662,7 @@ def spa_fallback(full_path: str) -> Response:
     document.querySelectorAll(".pane").forEach(p => {
       p.classList.toggle("active", p.id === "pane-" + name);
     });
+    if (name === "embodied") embodiedRefresh();
     if (name === "carbon") loadCarbon();
     if (name === "enterprise") loadEnterprises();
     if (name === "io") loadIO(state.year);
@@ -7345,11 +7666,12 @@ def spa_fallback(full_path: str) -> Response:
     }
   };
 
-  addMsg("你好，我是造纸工厂智能体助手 🪨\n" +
-         "核心能力：碳核算 Agent（国标方法，五大排放源）。废纸回收助手已作为工厂内的子 Agent 接入，为碳核算提供原料回收数据。\n" +
-         "可以问我：废纸能不能回收、值多少钱、回收量、消耗金额；也可在右侧「碳核算Agent」里核算工厂排放。\n" +
+  addMsg("你好，我是造纸工业隐含碳核算助手 🪨\n" +
+         "核心能力：隐含碳核算（T/GDLC 007—2024「从摇篮到大门」产品碳足迹），国标范围1+2核算为基础层；" +
+         "废纸回收助手作为工厂内子 Agent 接入，回收量作为原料替代输入。\n" +
+         "可以问我：废纸能不能回收、值多少钱、回收量、消耗金额；也可在右侧「隐含碳核算」里核算产品碳足迹。\n" +
          "语音输入若不可用，页面输入框下方会直接告诉你原因。", "bot");
-  loadCarbon();
+  embodiedRefresh();
   loadInfo();
 
   /* ---------------- 智能工厂（多智能体仿真） ---------------- */
@@ -7646,6 +7968,62 @@ def spa_fallback(full_path: str) -> Response:
     fuel:"化石燃料燃烧", process:"过程排放(石灰石)",
     wastewater:"废水厌氧甲烷", electricity:"净购入电力", heat:"净购入热力"
   };
+  /* ---------------- 隐含碳核算（核心，从摇篮到大门） ---------------- */
+  async function embodiedRefresh() {
+    try {
+      const data = await (await fetch("/api/embodied/state")).json();
+      renderEmbodied({result: data.result, comparison: null});
+    } catch (e) {}
+  }
+
+  async function embodiedCalc(useDemo) {
+    try {
+      const data = await (await fetch("/api/embodied/calculate", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({use_demo_factors: !!useDemo, ton_paper: 1.0})
+      })).json();
+      renderEmbodied(data);
+    } catch (e) {}
+  }
+
+  function renderEmbodied(data) {
+    const r = data.result;
+    const hero = document.getElementById("embodiedHero");
+    if (r.total_tco2e === null) {
+      hero.innerHTML = '<div class="ch-title">' + esc(r.product_name) + ' · 隐含碳（从摇篮到大门）</div>' +
+        '<div class="ch-total" style="color:var(--muted)">待配置排放因子</div>' +
+        '<div class="ch-meta">原材料/运输因子默认留空，不臆造；点「启用演示因子核算」可跑通计算链。</div>';
+    } else {
+      hero.innerHTML = '<div class="ch-title">' + esc(r.product_name) + ' · 隐含碳（从摇篮到大门）</div>' +
+        '<div class="ch-total">' + fmtNum(r.total_tco2e) + '<span class="u"> tCO₂e</span></div>' +
+        '<div class="ch-meta">单位产品碳足迹：<b>' + r.unit_footprint_kg_per_ton + '</b> ' +
+        esc(r.unit_footprint_unit || 'kgCO2e/t 产品') + '</div>';
+    }
+    const warn = document.getElementById("embodiedWarn");
+    warn.innerHTML = r.incomplete
+      ? '⚠ 核算不完整：排放因子未配置。按 T/GDLC 007—2024 应优先用 LCA 或官方次级数据，不做无数据推算。'
+      : '✓ 核算链完整（原材料生产 + 原材料运输 + 产品生产）。当前为示例输入与演示因子，正式核算请替换为实测/数据库因子。';
+    const items = document.getElementById("embodiedItems");
+    items.innerHTML = (r.items || []).map(it =>
+      '<div class="carbon-item"><div class="ci-h"><b>' + esc(it.name) + '</b>' +
+      '<b>' + (it.emission === null ? '待配置' : fmtNum(it.emission) + ' tCO₂e') + '</b></div>' +
+      '<div class="ci-formula">' + esc(it.formula) + ' · 活动 ' + it.activity + ' ' + esc(it.activity_unit) +
+      ' · 因子 ' + (it.ef === null ? '待配置' : it.ef) + ' ' + esc(it.ef_unit) + '</div>' +
+      '<div class="ci-src">出处：' + esc(it.source) + '</div></div>').join("");
+    const cmp = document.getElementById("embodiedCompare");
+    const c = data.comparison;
+    if (!c) {
+      cmp.innerHTML = '<div class="ci-formula">点上方按钮核算后，显示废纸替代原生浆的隐含碳对比（范围三单列）。</div>';
+    } else if (!c.ok) {
+      cmp.innerHTML = '<div class="ci-formula">' + esc(c.status) + '</div>';
+    } else {
+      cmp.innerHTML = '<div class="carbon-item"><div class="ci-h"><b>废纸替代原生浆（每 ' + c.ton_paper + ' 吨纸）</b>' +
+        '<b>减排 ' + fmtNum(c.avoided_tco2e) + ' tCO₂e</b></div>' +
+        '<div class="ci-formula">' + esc(c.boundary) + ' · 系数 ' + c.coef + ' ' + esc(c.coef_unit) + '</div>' +
+        '<div class="ci-src">' + esc(c.source) + '</div></div>';
+    }
+  }
+
   let carbonFactorsCache = null;
 
   async function loadCarbon() {
@@ -8746,6 +9124,114 @@ def test_summary_text_mentions_standard():
 
 def test_quality_rules_present():
     assert "水分" in data.QUALITY_RULES
+```
+
+### `tests/test_embodied.py`（103 行）
+
+```python
+"""隐含碳（产品碳足迹）核算测试：口径纪律 + 手算可复核。"""
+
+from paper_recycle_agent.carbon import embodied
+
+
+def test_default_incomplete_no_guess():
+    """默认演示输入因子全空，必须返回待配置，不臆造结果。"""
+    r = embodied.EmbodiedAccounting(embodied.demo_input()).calculate()
+    assert r["incomplete"] is True
+    assert r["total_tco2e"] is None
+    assert r["unit_footprint_kg_per_ton"] is None
+    assert "待配置" in r["note"]
+
+
+def test_demo_factors_complete():
+    """显式启用演示因子后，结果完整且可手算。"""
+    r = embodied.EmbodiedAccounting(
+        embodied.demo_input(use_demo_factors=True)
+    ).calculate()
+    assert r["incomplete"] is False
+    assert r["total_tco2e"] is not None
+    assert r["boundary"] == "从摇篮到大门（cradle-to-gate）"
+    assert "T/GDLC 007—2024" in r["standard"]
+
+
+def test_material_formula_hand_check():
+    """原材料生产按 Σ(M×EF) 手算核对。"""
+    data = embodied.EmbodiedInput(
+        materials=[embodied.MaterialInput("recovered_paper", "回收纸", 1000.0, ef=0.15)],
+        production_emission=0.0,
+        output_ton=1000.0,
+    )
+    r = embodied.EmbodiedAccounting(data).calculate()
+    assert abs(r["total_tco2e"] - 150.0) < 1e-9
+    assert abs(r["unit_footprint_kg_per_ton"] - 150.0) < 1e-9
+
+
+def test_transport_formula_hand_check():
+    """原材料运输按 Σ(M×距离×EF) 手算核对。"""
+    data = embodied.EmbodiedInput(
+        transports=[embodied.TransportInput("road", "公路", 100.0, 200.0, ef=0.00006)],
+        production_emission=0.0,
+        output_ton=1.0,
+    )
+    r = embodied.EmbodiedAccounting(data).calculate()
+    expected = 100.0 * 200.0 * 0.00006  # 1.2 tCO2e
+    assert abs(r["total_tco2e"] - expected) < 1e-9
+    assert abs(r["unit_footprint_kg_per_ton"] - 1200.0) < 1e-9
+
+
+def test_production_stage_pass_through():
+    """产品生产阶段排放直接透传（来自国标范围1+2）。"""
+    data = embodied.EmbodiedInput(production_emission=500.0, output_ton=100.0)
+    r = embodied.EmbodiedAccounting(data).calculate()
+    assert abs(r["total_tco2e"] - 500.0) < 1e-9
+    assert abs(r["unit_footprint_kg_per_ton"] - 5000.0) < 1e-9
+
+
+def test_partial_missing_factor_incomplete():
+    """只要有一项因子缺失，整体就待配置。"""
+    data = embodied.EmbodiedInput(
+        materials=[
+            embodied.MaterialInput("recovered_paper", "回收纸", 1000.0, ef=0.15),
+            embodied.MaterialInput("chemicals", "化学品", 10.0, ef=None),
+        ],
+        production_emission=100.0,
+        output_ton=100.0,
+    )
+    r = embodied.EmbodiedAccounting(data).calculate()
+    assert r["incomplete"] is True
+    assert r["total_tco2e"] is None
+
+
+def test_line_items_have_formula_and_source():
+    """每条明细都带公式与出处，可审计。"""
+    r = embodied.EmbodiedAccounting(
+        embodied.demo_input(use_demo_factors=True)
+    ).calculate()
+    assert len(r["items"]) == 6  # 3 材料 + 2 运输 + 1 生产
+    for it in r["items"]:
+        assert it["formula"]
+        assert it["source"]
+
+
+def test_feedstock_comparison_requires_explicit_demo():
+    """废纸替代对比默认不推算，显式启用才给演示值且单列范围三。"""
+    off = embodied.feedstock_comparison()
+    assert off["ok"] is False
+    assert "待配置" in off["status"]
+    on = embodied.feedstock_comparison(ton_paper=2.0, use_demo_factors=True)
+    assert on["ok"] is True
+    assert abs(on["avoided_tco2e"] - 1.5) < 1e-9
+    assert "范围三单列" in on["boundary"]
+    assert "演示" in on["source"]
+
+
+def test_public_serialization():
+    """public() 结构可 JSON 序列化。"""
+    import json
+    data = embodied.demo_input(use_demo_factors=True)
+    r = embodied.EmbodiedAccounting(data).calculate()
+    assert json.dumps(data.public(), ensure_ascii=False)
+    assert json.dumps(r, ensure_ascii=False)
 ```
 
 ### `tests/test_enterprises.py`（99 行）
@@ -10186,8 +10672,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "paper-recycle-agent"
-version = "1.9.2"
-description = "造纸工厂多智能体 · 碳核算 Agent：国标方法核算工厂排放，含废纸回收子 Agent、工艺智能体、产业大脑（核心逻辑纯标准库）"
+version = "2.0.0"
+description = "造纸工业隐含碳核算助手：从摇篮到大门产品碳足迹（T/GDLC 007—2024）+ 国标范围1+2核算，含废纸回收子 Agent、工艺智能体、产业大脑（核心逻辑纯标准库）"
 readme = "README.md"
 # 核心包只用到 dataclasses（3.7 引入），因此下限放到 3.7
 requires-python = ">=3.7"
@@ -12882,4 +13368,4 @@ dim "    bash tools/publish_to_github.sh --apply"
 
 ---
 
-共收录 66 个文件。
+共收录 68 个文件。

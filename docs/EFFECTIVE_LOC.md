@@ -24,20 +24,20 @@
 
 | 层级 | 文件数 | 物理行 | 空行 | 注释 | 文档字符串 | 内嵌模板 | **有效代码行** |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 核心领域逻辑（`core`） | 27 | 4736 | 642 | 147 | 556 | 0 | **3478** |
-| Web 层（`web`） | 3 | 2942 | 298 | 74 | 76 | 0 | **2497** |
-| 测试（`tests`） | 18 | 2237 | 617 | 62 | 111 | 0 | **1462** |
+| 核心领域逻辑（`core`） | 28 | 4997 | 679 | 151 | 602 | 0 | **3659** |
+| Web 层（`web`） | 3 | 3054 | 309 | 77 | 78 | 0 | **2593** |
+| 测试（`tests`） | 19 | 2340 | 636 | 62 | 121 | 0 | **1536** |
 | 工具脚本（`tools`） | 7 | 2332 | 299 | 114 | 55 | 676 | **1235** |
-| **合计** | **55** | **12247** | **1856** | **397** | **798** | **676** | **8672** |
+| **合计** | **57** | **12723** | **1923** | **404** | **856** | **676** | **9023** |
 
-有效代码行占物理行的 **70.8%**，其余为空白、注释、文档字符串与内嵌模板。
+有效代码行占物理行的 **70.9%**，其余为空白、注释、文档字符串与内嵌模板。
 
 ## 三、逐文件明细（仅计入的层级）
 
 | 文件 | 语言 | 层级 | 物理行 | 空行 | 注释 | 文档串 | 模板 | 有效代码行 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `app/static/index.html` | HTML | Web 层 | 2213 | 165 | 54 | 0 | 0 | 1994 |
-| `app/server.py` | Python | Web 层 | 708 | 126 | 19 | 71 | 0 | 494 |
+| `app/static/index.html` | HTML | Web 层 | 2295 | 169 | 56 | 0 | 0 | 2070 |
+| `app/server.py` | Python | Web 层 | 738 | 133 | 20 | 73 | 0 | 514 |
 | `tools/count_loc.py` | Python | 工具脚本 | 606 | 96 | 40 | 1 | 35 | 445 |
 | `src/paper_recycle_agent/io_table.py` | Python | 核心领域逻辑 | 487 | 69 | 30 | 76 | 0 | 327 |
 | `src/paper_recycle_agent/exporter.py` | Python | 核心领域逻辑 | 363 | 42 | 8 | 25 | 0 | 291 |
@@ -46,6 +46,7 @@
 | `src/paper_recycle_agent/regions.py` | Python | 核心领域逻辑 | 326 | 57 | 11 | 31 | 0 | 231 |
 | `src/paper_recycle_agent/carbon/accounting.py` | Python | 核心领域逻辑 | 269 | 24 | 6 | 29 | 0 | 213 |
 | `src/paper_recycle_agent/mill/agents.py` | Python | 核心领域逻辑 | 250 | 35 | 4 | 22 | 0 | 191 |
+| `src/paper_recycle_agent/carbon/embodied.py` | Python | 核心领域逻辑 | 260 | 37 | 4 | 45 | 0 | 181 |
 | `tools/check_history.py` | Python | 工具脚本 | 239 | 50 | 3 | 20 | 0 | 170 |
 | `tools/push_to_github.sh` | Shell | 工具脚本 | 236 | 28 | 39 | 0 | 0 | 169 |
 | `src/paper_recycle_agent/stats.py` | Python | 核心领域逻辑 | 239 | 30 | 17 | 32 | 0 | 166 |
@@ -73,6 +74,7 @@
 | `src/paper_recycle_agent/knowledge.py` | Python | 核心领域逻辑 | 99 | 8 | 2 | 5 | 0 | 85 |
 | `src/paper_recycle_agent/carbon/recycle_agent.py` | Python | 核心领域逻辑 | 133 | 19 | 0 | 37 | 0 | 84 |
 | `src/paper_recycle_agent/carbon/model.py` | Python | 核心领域逻辑 | 121 | 18 | 10 | 16 | 0 | 80 |
+| `tests/test_embodied.py` | Python | 测试 | 103 | 19 | 0 | 10 | 0 | 74 |
 | `tools/build_offline.py` | Python | 工具脚本 | 737 | 40 | 0 | 12 | 641 | 71 |
 | `tests/test_exporter.py` | Python | 测试 | 102 | 30 | 3 | 0 | 0 | 69 |
 | `tests/test_server.py` | Python | 测试 | 113 | 36 | 2 | 9 | 0 | 68 |
@@ -82,7 +84,7 @@
 | `tests/test_regions.py` | Python | 测试 | 86 | 24 | 0 | 1 | 0 | 61 |
 | `tests/test_stats.py` | Python | 测试 | 84 | 24 | 0 | 1 | 0 | 59 |
 | `src/paper_recycle_agent/pricing.py` | Python | 核心领域逻辑 | 47 | 7 | 0 | 5 | 0 | 36 |
-| `src/paper_recycle_agent/__init__.py` | Python | 核心领域逻辑 | 42 | 7 | 0 | 9 | 0 | 28 |
+| `src/paper_recycle_agent/__init__.py` | Python | 核心领域逻辑 | 43 | 7 | 0 | 10 | 0 | 28 |
 | `tests/test_classifier.py` | Python | 测试 | 29 | 10 | 0 | 0 | 0 | 19 |
 | `tests/test_data.py` | Python | 测试 | 24 | 8 | 0 | 0 | 0 | 16 |
 | `tests/test_pricing.py` | Python | 测试 | 23 | 8 | 0 | 0 | 0 | 15 |
@@ -98,9 +100,9 @@
 
 | 分段 | 物理行 | 空行 | 注释 | 有效代码行 |
 | --- | ---: | ---: | ---: | ---: |
-| HTML 结构 | 415 | 30 | 10 | 375 |
+| HTML 结构 | 439 | 31 | 11 | 397 |
 | CSS 样式 | 260 | 18 | 10 | 232 |
-| JavaScript 逻辑 | 1538 | 117 | 34 | 1387 |
+| JavaScript 逻辑 | 1596 | 120 | 35 | 1441 |
 
 ## 四、不计入的文件及理由
 
@@ -118,6 +120,7 @@
 | 配置 / 模板数据 | `config/llm.json.example` | 配置 / 模板数据，不含应用逻辑 |
 | 配置 / 模板数据 | `data/enterprises.csv.example` | 配置 / 模板数据，不含应用逻辑 |
 | 配置 / 模板数据 | `data/io_matrix.csv.example` | 配置 / 模板数据，不含应用逻辑 |
+| 生成物 | `dist/paper-mill-offline.html` | 构建产物，内容由源码生成，计入即重复计数 |
 | 生成物 | `dist/paper-recycle-offline.html` | 构建产物，内容由源码生成，计入即重复计数 |
 | 文档 | `docs/CARBON_AGENT.md` | 文档，不是可执行逻辑 |
 | 文档 | `docs/CHANGELOG.md` | 文档，不是可执行逻辑 |
@@ -127,6 +130,7 @@
 | 文档 | `docs/DEVLOG.md` | 文档，不是可执行逻辑 |
 | 文档 | `docs/EFFECTIVE_LOC.md` | 文档，不是可执行逻辑 |
 | 文档 | `docs/INDUSTRY_BRAIN.md` | 文档，不是可执行逻辑 |
+| 文档 | `docs/INDUSTRY_LLM_AND_EMBODIED_CARBON.md` | 文档，不是可执行逻辑 |
 | 文档 | `docs/ISSUES.md` | 文档，不是可执行逻辑 |
 | 文档 | `docs/MILL_AGENTS.md` | 文档，不是可执行逻辑 |
 | 文档 | `docs/RECYCLE_AGENT.md` | 文档，不是可执行逻辑 |
