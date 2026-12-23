@@ -1,9 +1,9 @@
 # 代码清单
 
-> 版本：v2.0.0　生成日期：2026-12-23　由 `tools/gen_code_listing.py` 自动生成，请勿手工编辑。
+> 版本：v2.0.1　生成日期：2026-12-23　由 `tools/gen_code_listing.py` 自动生成，请勿手工编辑。
 
 本文档把仓库全部源码按模块顺序嵌入，便于在不打开仓库的情况下通读实现。
-- 生成时提交：`840c7fc`
+- 生成时提交：`6186b5b`
 
 ## 目录
 - 一、核心包（src/paper_recycle_agent）
@@ -21,7 +21,7 @@
 ```python
 """造纸工业隐含碳核算助手（造纸工厂多智能体系统）。
 
-核心是隐含碳核算（carbon/embodied.py）：按 T/GDLC 007—2024「从摇篮到大门」
+核心是隐含碳核算（carbon/embodied.py）：按 ISO 14067 / T/GDLC 007 通用「从摇篮到大门」
 核算产品碳足迹，国标范围1+2核算（carbon/accounting.py）为基础层。
 废纸回收助手作为工厂内的废纸回收子 Agent 保留全功能，回收量作为原料替代输入；
 智能工厂（mill/）与产业大脑（brain/）分别是车间层与经营管理层。
@@ -43,7 +43,7 @@ from . import (agent, brain, carbon, classifier, data, enterprises,  # noqa: E40
                exporter, io_table, knowledge, llm, mill, pricing, regions, stats)
 from .agent import respond  # noqa: E402
 
-__version__ = "2.0.0"
+__version__ = "2.0.1"
 
 __all__ = [
     "agent",
@@ -1074,22 +1074,25 @@ class CarbonAccounting:
         }
 ```
 
-### `src/paper_recycle_agent/carbon/embodied.py`（260 行）
+### `src/paper_recycle_agent/carbon/embodied.py`（263 行）
 
 ```python
-"""隐含碳（产品碳足迹）核算：从摇篮到大门，T/GDLC 007—2024 口径。
+"""隐含碳（产品碳足迹）核算：从摇篮到大门，LCA 过程法简化演示。
 
 定位
 ----
 「造纸工业隐含碳核算助手」的核心模块。国标企业级核算（accounting.py）
 覆盖范围 1+2 的工厂直接排放；本模块在此基础上向**上游与价值链延伸**，
-按 T/GDLC 007—2024《温室气体 产品碳足迹量化方法与要求 造纸及纸制品》
-的「从摇篮到大门」系统边界核算产品隐含碳：
+按 ISO 14067 / T/GDLC 007—2023 等标准通用的「从摇篮到大门」系统边界
+核算产品隐含碳：
 
-    CFP_从摇篮到大门 = E_原材料生产 + E_原材料运输 + E_产品生产
+    CFP_从摇篮到大门 = E_原材料获取 + E_原材料运输 + E_产品生产
 
-其中原材料生产阶段明确包含**回收纸原料收集与预处理**（标准式 2、式 5），
+其中原材料获取阶段包含**回收纸原料收集与预处理**，
 因此废纸回收子 Agent 的回收量天然成为本模块的原料输入。
+
+公式口径：遵循 LCA 通识的简化演示式，非标准条款逐条照抄；
+标准原文未纳入本仓库，正式核算须以标准原文及适用口径为准，故不标条款号。
 
 口径纪律
 --------
@@ -1110,7 +1113,7 @@ from typing import Dict, List, Optional
 from .accounting import LineItem
 
 PROVENANCE_DEMO = "示例（仿真输入，非真实工厂）"
-STD_TG_DLC = "T/GDLC 007—2024《温室气体 产品碳足迹量化方法与要求 造纸及纸制品》"
+STD_TG_DLC = "T/GDLC 007—2023《造纸及纸制品产品碳足迹评价技术规范》（广东省低碳发展促进会团标，2024-01-12 实施）"
 
 # 演示用排放因子，显式标注为演示值，仅用于打通计算链，不作正式核算依据
 DEMO_MATERIAL_EF = {
@@ -1201,7 +1204,7 @@ class EmbodiedAccounting:
         self.data = data or demo_input()
 
     def material_items(self) -> List[LineItem]:
-        """原材料生产阶段（T/GDLC 007—2024 式 2、式 5）。"""
+        """原材料获取/生产阶段（LCA 通识简化式，非标准条款逐条照抄）。"""
         items: List[LineItem] = []
         for m in self.data.materials:
             emission = None if m.ef is None else m.mass_ton * m.ef
@@ -1215,12 +1218,12 @@ class EmbodiedAccounting:
                 emission=emission,
                 formula=FORMULA_MATERIAL,
                 source=m.ef_source,
-                detail="T/GDLC 007—2024 §4.2.2",
+                detail="LCA 原材料获取阶段（简化演示式）",
             ))
         return items
 
     def transport_items(self) -> List[LineItem]:
-        """原材料运输阶段（T/GDLC 007—2024 式 6）。"""
+        """原材料运输阶段（LCA 通识简化式）。"""
         items: List[LineItem] = []
         for t in self.data.transports:
             emission = None if t.ef is None else t.mass_ton * t.distance_km * t.ef
@@ -1234,12 +1237,12 @@ class EmbodiedAccounting:
                 emission=emission,
                 formula=FORMULA_TRANSPORT,
                 source=t.ef_source,
-                detail="T/GDLC 007—2024 §4.2.3",
+                detail="LCA 运输阶段（简化演示式）",
             ))
         return items
 
     def production_item(self) -> LineItem:
-        """产品生产阶段（T/GDLC 007—2024 式 7、式 8）。"""
+        """产品生产阶段（由国标范围1+2核算提供）。"""
         return LineItem(
             key="production",
             name="产品生产阶段（范围1+2）",
@@ -1250,7 +1253,7 @@ class EmbodiedAccounting:
             emission=self.data.production_emission,
             formula=FORMULA_PRODUCTION,
             source=self.data.production_source,
-            detail="T/GDLC 007—2024 §4.2.4，由国标核算提供",
+            detail="LCA 生产阶段，由国标核算提供",
         )
 
     def calculate(self) -> Dict[str, object]:
@@ -6205,7 +6208,7 @@ def spa_fallback(full_path: str) -> Response:
     <!-- 隐含碳核算（核心，从摇篮到大门） -->
     <section class="pane active" id="pane-embodied">
       <div class="notice">
-        <b>隐含碳核算助手（核心）</b> · 按 T/GDLC 007—2024「从摇篮到大门」产品碳足迹方法：
+        <b>隐含碳核算助手（核心）</b> · 按 ISO 14067 / T/GDLC 007 通用「从摇篮到大门」LCA 方法：
         CFP = 原材料生产 + 原材料运输 + 产品生产。废纸回收量是原料替代输入；
         排放因子默认<b>待配置、不臆造</b>，可显式启用标注来源的演示值跑通计算链。
       </div>
@@ -7667,7 +7670,7 @@ def spa_fallback(full_path: str) -> Response:
   };
 
   addMsg("你好，我是造纸工业隐含碳核算助手 🪨\n" +
-         "核心能力：隐含碳核算（T/GDLC 007—2024「从摇篮到大门」产品碳足迹），国标范围1+2核算为基础层；" +
+         "核心能力：隐含碳核算（「从摇篮到大门」产品碳足迹，ISO 14067 / T/GDLC 007 框架），国标范围1+2核算为基础层；" +
          "废纸回收助手作为工厂内子 Agent 接入，回收量作为原料替代输入。\n" +
          "可以问我：废纸能不能回收、值多少钱、回收量、消耗金额；也可在右侧「隐含碳核算」里核算产品碳足迹。\n" +
          "语音输入若不可用，页面输入框下方会直接告诉你原因。", "bot");
@@ -8001,7 +8004,7 @@ def spa_fallback(full_path: str) -> Response:
     }
     const warn = document.getElementById("embodiedWarn");
     warn.innerHTML = r.incomplete
-      ? '⚠ 核算不完整：排放因子未配置。按 T/GDLC 007—2024 应优先用 LCA 或官方次级数据，不做无数据推算。'
+      ? '⚠ 核算不完整：排放因子未配置。应优先用 LCA 或官方次级数据，不做无数据推算。'
       : '✓ 核算链完整（原材料生产 + 原材料运输 + 产品生产）。当前为示例输入与演示因子，正式核算请替换为实测/数据库因子。';
     const items = document.getElementById("embodiedItems");
     items.innerHTML = (r.items || []).map(it =>
@@ -9151,7 +9154,7 @@ def test_demo_factors_complete():
     assert r["incomplete"] is False
     assert r["total_tco2e"] is not None
     assert r["boundary"] == "从摇篮到大门（cradle-to-gate）"
-    assert "T/GDLC 007—2024" in r["standard"]
+    assert "T/GDLC 007" in r["standard"]
 
 
 def test_material_formula_hand_check():
@@ -10672,7 +10675,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "paper-recycle-agent"
-version = "2.0.0"
+version = "2.0.1"
 description = "造纸工业隐含碳核算助手：从摇篮到大门产品碳足迹（T/GDLC 007—2024）+ 国标范围1+2核算，含废纸回收子 Agent、工艺智能体、产业大脑（核心逻辑纯标准库）"
 readme = "README.md"
 # 核心包只用到 dataclasses（3.7 引入），因此下限放到 3.7

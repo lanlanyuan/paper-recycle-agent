@@ -1,16 +1,19 @@
-"""隐含碳（产品碳足迹）核算：从摇篮到大门，T/GDLC 007—2024 口径。
+"""隐含碳（产品碳足迹）核算：从摇篮到大门，LCA 过程法简化演示。
 
 定位
 ----
 「造纸工业隐含碳核算助手」的核心模块。国标企业级核算（accounting.py）
 覆盖范围 1+2 的工厂直接排放；本模块在此基础上向**上游与价值链延伸**，
-按 T/GDLC 007—2024《温室气体 产品碳足迹量化方法与要求 造纸及纸制品》
-的「从摇篮到大门」系统边界核算产品隐含碳：
+按 ISO 14067 / T/GDLC 007—2023 等标准通用的「从摇篮到大门」系统边界
+核算产品隐含碳：
 
-    CFP_从摇篮到大门 = E_原材料生产 + E_原材料运输 + E_产品生产
+    CFP_从摇篮到大门 = E_原材料获取 + E_原材料运输 + E_产品生产
 
-其中原材料生产阶段明确包含**回收纸原料收集与预处理**（标准式 2、式 5），
+其中原材料获取阶段包含**回收纸原料收集与预处理**，
 因此废纸回收子 Agent 的回收量天然成为本模块的原料输入。
+
+公式口径：遵循 LCA 通识的简化演示式，非标准条款逐条照抄；
+标准原文未纳入本仓库，正式核算须以标准原文及适用口径为准，故不标条款号。
 
 口径纪律
 --------
@@ -31,7 +34,7 @@ from typing import Dict, List, Optional
 from .accounting import LineItem
 
 PROVENANCE_DEMO = "示例（仿真输入，非真实工厂）"
-STD_TG_DLC = "T/GDLC 007—2024《温室气体 产品碳足迹量化方法与要求 造纸及纸制品》"
+STD_TG_DLC = "T/GDLC 007—2023《造纸及纸制品产品碳足迹评价技术规范》（广东省低碳发展促进会团标，2024-01-12 实施）"
 
 # 演示用排放因子，显式标注为演示值，仅用于打通计算链，不作正式核算依据
 DEMO_MATERIAL_EF = {
@@ -122,7 +125,7 @@ class EmbodiedAccounting:
         self.data = data or demo_input()
 
     def material_items(self) -> List[LineItem]:
-        """原材料生产阶段（T/GDLC 007—2024 式 2、式 5）。"""
+        """原材料获取/生产阶段（LCA 通识简化式，非标准条款逐条照抄）。"""
         items: List[LineItem] = []
         for m in self.data.materials:
             emission = None if m.ef is None else m.mass_ton * m.ef
@@ -136,12 +139,12 @@ class EmbodiedAccounting:
                 emission=emission,
                 formula=FORMULA_MATERIAL,
                 source=m.ef_source,
-                detail="T/GDLC 007—2024 §4.2.2",
+                detail="LCA 原材料获取阶段（简化演示式）",
             ))
         return items
 
     def transport_items(self) -> List[LineItem]:
-        """原材料运输阶段（T/GDLC 007—2024 式 6）。"""
+        """原材料运输阶段（LCA 通识简化式）。"""
         items: List[LineItem] = []
         for t in self.data.transports:
             emission = None if t.ef is None else t.mass_ton * t.distance_km * t.ef
@@ -155,12 +158,12 @@ class EmbodiedAccounting:
                 emission=emission,
                 formula=FORMULA_TRANSPORT,
                 source=t.ef_source,
-                detail="T/GDLC 007—2024 §4.2.3",
+                detail="LCA 运输阶段（简化演示式）",
             ))
         return items
 
     def production_item(self) -> LineItem:
-        """产品生产阶段（T/GDLC 007—2024 式 7、式 8）。"""
+        """产品生产阶段（由国标范围1+2核算提供）。"""
         return LineItem(
             key="production",
             name="产品生产阶段（范围1+2）",
@@ -171,7 +174,7 @@ class EmbodiedAccounting:
             emission=self.data.production_emission,
             formula=FORMULA_PRODUCTION,
             source=self.data.production_source,
-            detail="T/GDLC 007—2024 §4.2.4，由国标核算提供",
+            detail="LCA 生产阶段，由国标核算提供",
         )
 
     def calculate(self) -> Dict[str, object]:

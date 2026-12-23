@@ -20,7 +20,7 @@ def test_demo_factors_complete():
     assert r["incomplete"] is False
     assert r["total_tco2e"] is not None
     assert r["boundary"] == "从摇篮到大门（cradle-to-gate）"
-    assert "T/GDLC 007—2024" in r["standard"]
+    assert "T/GDLC 007" in r["standard"]
 
 
 def test_material_formula_hand_check():

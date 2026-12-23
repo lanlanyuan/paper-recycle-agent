@@ -6,7 +6,7 @@
 ![Tests](https://img.shields.io/badge/tests-244%20passed-brightgreen)
 ![Deps](https://img.shields.io/badge/runtime%20deps-0-brightgreen)
 
-一个**造纸工厂多智能体系统**，核心是**隐含碳核算**：按 T/GDLC 007—2024「从摇篮到大门」方法核算产品碳足迹（原材料生产 + 原材料运输 + 产品生产），国标范围1+2企业级核算（排放因子取国标附录B缺省值、逐条带出处）为基础层。排放因子默认待配置、不臆造，活动数据为示例工厂仿真输入。
+一个**造纸工厂多智能体系统**，核心是**隐含碳核算**：按 ISO 14067 / T/GDLC 007 通用的「从摇篮到大门」LCA 方法核算产品碳足迹（原材料获取 + 运输 + 产品生产），国标范围1+2企业级核算（排放因子取国标附录B缺省值、逐条带出处）为基础层。排放因子默认待配置、不臆造，活动数据为示例工厂仿真输入。
 
 ```
                     ┌───────────────────────────────────┐
@@ -104,7 +104,7 @@ curl http://localhost:8000/api/mill/state
 
 | 模块 | 作用 | 文档 |
 | --- | --- | --- |
-| **隐含碳核算**（核心） | T/GDLC 007—2024「从摇篮到大门」产品碳足迹、废纸替代对比、因子待配置不臆造 | [INDUSTRY_LLM_AND_EMBODIED_CARBON.md](docs/INDUSTRY_LLM_AND_EMBODIED_CARBON.md) |
+| **隐含碳核算**（核心） | 「从摇篮到大门」产品碳足迹（ISO 14067 / T/GDLC 007 框架）、废纸替代对比、因子待配置不臆造 | [INDUSTRY_LLM_AND_EMBODIED_CARBON.md](docs/INDUSTRY_LLM_AND_EMBODIED_CARBON.md) |
 | 国标碳核算（基础层） | 国标五类排放源核算、附录B 因子带出处、情景模拟、范围三减排演示 | [CARBON_AGENT.md](docs/CARBON_AGENT.md) |
 | 智能工厂 | 四道工序多智能体 + 总调度 + AGV/机器狗/PLC 仿真；不连真实产线 | [MILL_AGENTS.md](docs/MILL_AGENTS.md) |
 | 废纸回收子 Agent | 分类、估价、区域/历年/分类统计、企业分布、Excel 导出、地图、模型配置 | [RECYCLE_AGENT.md](docs/RECYCLE_AGENT.md) · [USAGE.md](docs/USAGE.md) |
